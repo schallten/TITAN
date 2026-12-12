@@ -1,0 +1,78 @@
+def test_create_job(client):
+    response = client.post("/jobs", json={"task": "write a hello world script"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["task"] == "write a hello world script"
+    assert data["status"] == "pending"
+    assert data["id"] != ""
+    assert data["result"] is None
+    assert data["error"] is None
+
+
+def test_create_job_requires_task(client):
+    response = client.post("/jobs", json={"task": "   "})
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Task is required"
+
+
+def test_list_jobs(client):
+    client.post("/jobs", json={"task": "first task"})
+    client.post("/jobs", json={"task": "second task"})
+
+    response = client.get("/jobs")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert len(data) == 2
+
+
+def test_get_job(client):
+    create_response = client.post("/jobs", json={"task": "my task"})
+    job_id = create_response.json()["id"]
+
+    response = client.get(f"/jobs/{job_id}")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == job_id
+    assert data["task"] == "my task"
+
+
+def test_get_job_not_found(client):
+    response = client.get("/jobs/does-not-exist")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Job not found"
+
+
+def test_cancel_job(client):
+    create_response = client.post("/jobs", json={"task": "cancel me"})
+    job_id = create_response.json()["id"]
+
+    response = client.post(f"/jobs/{job_id}/cancel")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "cancelled"
+    assert data["completed_at"] is not None
+
+
+def test_cancel_missing_job(client):
+    response = client.post("/jobs/does-not-exist/cancel")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Job not found"
+
+
+def test_cancel_job_twice(client):
+    create_response = client.post("/jobs", json={"task": "cancel me"})
+    job_id = create_response.json()["id"]
+
+    client.post(f"/jobs/{job_id}/cancel")
+    response = client.post(f"/jobs/{job_id}/cancel")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["status"] == "cancelled"
