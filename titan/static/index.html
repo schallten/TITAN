@@ -6,297 +6,882 @@
   <title>TITAN</title>
   <style>
     :root {
-      --bg: #0f1115;
-      --panel: #171a21;
-      --border: #262b36;
-      --text: #e6e9ef;
-      --muted: #8b93a5;
-      --accent: #4f9dff;
+      --bg: #f5f5f7;
+      --surface: #ffffff;
+      --surface-2: #fbfbfd;
+      --sidebar: #f2f2f4;
+      --border: #d2d2d7;
+      --border-light: #e5e5ea;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --accent: #0071e3;
+      --accent-hover: #0077ed;
+      --good: #248a3d;
+      --bad: #d70015;
+      --warn: #b25000;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow: 0 1px 3px rgba(0,0,0,0.04);
     }
 
     * { box-sizing: border-box; }
-
+    html, body { margin: 0; min-height: 100%; }
     body {
-      margin: 0;
-      padding: 24px;
       background: var(--bg);
       color: var(--text);
-      font-family: system-ui, -apple-system, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
       font-size: 14px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
     }
 
-    header h1 {
-      margin: 0;
-      letter-spacing: 2px;
-    }
-
-    .tagline {
-      margin: 4px 0 24px;
-      color: var(--muted);
-    }
-
-    .cards {
+    .app {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-      gap: 12px;
-      margin-bottom: 24px;
+      grid-template-columns: 320px 1fr;
+      min-height: 100vh;
     }
 
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
+    .sidebar {
+      background: var(--sidebar);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
     }
 
-    .card .value {
-      font-size: 22px;
-      font-family: ui-monospace, monospace;
-    }
-
-    .card .label {
-      margin-top: 4px;
-      color: var(--muted);
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 1px;
-    }
-
-    h2 {
-      font-size: 15px;
-      text-transform: uppercase;
-      letter-spacing: 1px;
-      color: var(--muted);
-      margin: 24px 0 10px;
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      overflow: hidden;
-    }
-
-    th, td {
-      text-align: left;
-      padding: 9px 12px;
+    .brand {
+      padding: 24px 20px 18px;
       border-bottom: 1px solid var(--border);
     }
 
-    th {
-      color: var(--muted);
-      font-size: 12px;
-      text-transform: uppercase;
-      letter-spacing: 1px;
+    .brand h1 {
+      margin: 0;
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text);
     }
 
-    tbody tr { cursor: pointer; }
-    tbody tr:hover { background: #1d212b; }
-    tbody tr.selected { background: #1f2a3d; }
+    .brand p {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
 
-    .mono { font-family: ui-monospace, monospace; }
+    .new-task {
+      padding: 18px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .label-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      gap: 12px;
+    }
+
+    .label-row label {
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      color: var(--accent);
+      padding: 0;
+      font: inherit;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .link-btn:hover { text-decoration: underline; }
+
+    textarea {
+      width: 100%;
+      min-height: 120px;
+      resize: vertical;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font: inherit;
+      line-height: 1.5;
+    }
+    textarea::placeholder { color: #8e8e93; }
+    textarea:focus {
+      outline: none;
+      border-color: #86b7fe;
+      box-shadow: 0 0 0 3px rgba(0,113,227,0.15);
+    }
+
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 12px;
+      align-items: center;
+    }
+
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 980px;
+      padding: 9px 16px;
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: default; }
+
+    button.secondary {
+      background: transparent;
+      color: var(--accent);
+      border: none;
+      padding: 9px 8px;
+    }
+    button.secondary:hover { background: rgba(0,113,227,0.06); }
+
+    .hint {
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .jobs-header {
+      padding: 14px 20px 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .jobs-list {
+      overflow: auto;
+      padding: 0 12px 16px;
+      flex: 1;
+    }
+
+    .job-item {
+      padding: 12px 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      margin-bottom: 2px;
+    }
+    .job-item:hover { background: rgba(0,0,0,0.04); }
+    .job-item.selected { background: #e8e8ed; }
+
+    .job-item-top {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+
+    .job-id {
+      color: #86868b;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 11px;
+    }
+
+    .job-task {
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.4;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .job-time { color: var(--muted); font-size: 11px; margin-top: 5px; }
+
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .topbar {
+      padding: 20px 28px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-start;
+      background: rgba(245,245,247,0.8);
+      backdrop-filter: saturate(180%) blur(10px);
+    }
+
+    .topbar-title {
+      font-size: 22px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text);
+    }
+
+    .topbar-sub {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .topbar-right {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .stats {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .stats span b { color: var(--text); font-weight: 600; margin-left: 4px; }
+
+    .conn {
+      color: var(--muted);
+      font-size: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: #34c759;
+    }
+    .status-dot.bad { background: #ff3b30; }
+
+    .content {
+      padding: 28px;
+      overflow: auto;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .notice {
+      margin: 16px 28px 0;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: #fff2f2;
+      border: 1px solid #f2d6d6;
+      color: #b42318;
+      font-size: 13px;
+      display: none;
+    }
+
+    .empty {
+      color: var(--muted);
+      padding: 48px 20px;
+      text-align: center;
+      line-height: 1.7;
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius);
+      max-width: 640px;
+    }
+
+    .job-detail { width: 100%; }
+
+    .detail-header {
+      display: flex;
+      justify-content: space-between;
+      gap: 20px;
+      align-items: flex-start;
+      margin-bottom: 20px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .detail-title {
+      margin: 0;
+      font-size: 18px;
+      line-height: 1.45;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      max-width: 1000px;
+      overflow-wrap: anywhere;
+    }
+
+    .meta {
+      display: flex;
+      gap: 8px 14px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .meta span {
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 11px;
+    }
 
     .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 980px;
       font-size: 12px;
-      border: 1px solid var(--border);
+      font-weight: 500;
+      background: #ececee;
+      color: #515154;
+      white-space: nowrap;
+    }
+    .badge.running, .badge.queued, .badge.pending { color: #0a5cad; background: #e8f3ff; }
+    .badge.completed { color: #1f7a37; background: #eaf7ee; }
+    .badge.failed, .badge.timed_out { color: #c02d2e; background: #fdeeee; }
+    .badge.cancelled { color: #8a5a00; background: #fff6e5; }
+
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border-light);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: var(--shadow);
     }
 
-    .badge.running { color: var(--accent); border-color: var(--accent); }
-    .badge.completed { color: #4ade80; border-color: #4ade80; }
-    .badge.failed, .badge.timed_out { color: #f87171; border-color: #f87171; }
-    .badge.cancelled { color: #fbbf24; border-color: #fbbf24; }
-
-    pre {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-      min-height: 140px;
-      max-height: 420px;
-      overflow: auto;
+    .panel-title {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border-light);
       color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      background: #fbfbfd;
+    }
+
+    .panel-body { padding: 16px; }
+    .message { margin-bottom: 18px; }
+    .message:last-child { margin-bottom: 0; }
+
+    .message-role {
+      color: var(--muted);
+      font-size: 11px;
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      font-weight: 600;
+    }
+
+    .message-body {
+      color: var(--text);
+      line-height: 1.65;
       white-space: pre-wrap;
       word-break: break-word;
+      font-size: 14px;
+    }
+
+    .message-body.markdown { white-space: normal; }
+    .message-body.markdown p { margin: 0 0 10px; }
+    .message-body.markdown p:last-child { margin-bottom: 0; }
+    .message-body.markdown ul, .message-body.markdown ol { margin: 8px 0; padding-left: 22px; }
+    .message-body.markdown li { margin: 4px 0; }
+    .message-body.markdown code {
+      background: #f5f5f7;
+      padding: 2px 5px;
+      border-radius: 5px;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 0.92em;
+    }
+    .message-body.markdown pre {
+      background: #f5f5f7;
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      padding: 12px;
+      overflow: auto;
+      margin: 10px 0;
+    }
+    .message-body.markdown pre code { background: transparent; padding: 0; }
+    .message-body.markdown h1, .message-body.markdown h2, .message-body.markdown h3 {
+      margin: 14px 0 8px;
+      line-height: 1.3;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .logs {
+      margin: 0;
+      padding: 16px;
+      max-height: 640px;
+      overflow: auto;
+      font-family: ui-monospace, SFMono-Regular, monospace;
+      font-size: 12px;
+      line-height: 1.75;
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #3a3a3c;
+      background: #fff;
+    }
+
+    .log-line { margin-bottom: 4px; }
+    .log-time { color: #86868b; }
+    .log-type { color: #0066cc; }
+
+    .error-box {
+      color: #b42318;
+      background: #fff8f8;
+      border: 1px solid #f2d6d6;
+      border-radius: 10px;
+      padding: 12px 14px;
+      white-space: pre-wrap;
+      word-break: break-word;
+      line-height: 1.6;
+    }
+
+    .detail-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 20px;
+      align-items: start;
+    }
+
+    .action-link {
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 4px;
+    }
+    .action-link:hover { text-decoration: underline; }
+
+    @media (max-width: 1100px) {
+      .detail-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { border-right: none; border-bottom: 1px solid var(--border); }
+      .jobs-list { max-height: 240px; }
+      .content { padding: 20px; }
+      .topbar { padding: 18px 20px; }
+      .detail-header { flex-direction: column; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <h1>TITAN</h1>
-    <p class="tagline">Total Intelligence Task Automation Network</p>
-  </header>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <h1>Titan</h1>
+        <p>Run coding tasks in an isolated workspace and review the results.</p>
+      </div>
 
-  <section id="summary" class="cards"></section>
+      <div class="new-task">
+        <div class="label-row">
+          <label for="task-input">New Task</label>
+          <button class="link-btn" id="example-button" type="button">Use example</button>
+        </div>
+        <textarea id="task-input" placeholder="Describe the task you want Titan to complete..."></textarea>
+        <div class="actions">
+          <button id="run-button" type="button">Run Task</button>
+          <button id="clear-button" class="secondary" type="button">Clear</button>
+        </div>
+        <div class="hint">Include what should be created and how to verify it works.</div>
+      </div>
 
-  <section>
-    <h2>Jobs</h2>
-    <table>
-      <thead>
-        <tr>
-          <th>Status</th>
-          <th>ID</th>
-          <th>Task</th>
-          <th>Duration</th>
-          <th>Tokens</th>
-          <th>Memory</th>
-        </tr>
-      </thead>
-      <tbody id="jobs-body"></tbody>
-    </table>
-  </section>
+      <div class="jobs-header">
+        <span>Jobs <span id="jobs-count"></span></span>
+        <button class="link-btn" id="clear-finished-button" type="button">Clear finished</button>
+      </div>
+      <div id="jobs-list" class="jobs-list"></div>
+    </aside>
 
-  <section>
-    <h2>Logs <span id="log-title" class="mono"></span></h2>
-    <pre id="logs">Select a job to see its logs.</pre>
-  </section>
+    <main class="main">
+      <div class="topbar">
+        <div>
+          <div class="topbar-title">Workspace</div>
+          <div class="topbar-sub">Tasks, logs, and results.</div>
+        </div>
+        <div class="topbar-right">
+          <div id="stats" class="stats"></div>
+          <div class="conn"><span id="conn-dot" class="status-dot"></span><span id="conn-text">Connected</span></div>
+        </div>
+      </div>
+      <div id="notice" class="notice"></div>
 
+      <div class="content">
+        <div id="job-detail" class="empty">
+          Select a job or submit a new task to get started.
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
   <script>
-    const statuses = [
-      "pending", "queued", "running",
-      "completed", "failed", "cancelled", "timed_out",
-    ];
+    const EXAMPLE_TASK = "Create a Python script called calc.py with add(a,b) and subtract(a,b). Create test_calc.py using unittest. Run the tests.";
 
     let selectedJobId = null;
+    let jobsCache = [];
 
-    function formatSeconds(value) {
+    function byId(id) {
+      return document.getElementById(id);
+    }
+
+    function shortId(id) {
+      return id.slice(0, 8);
+    }
+
+    function formatDuration(value) {
       if (value === null || value === undefined) return "-";
       return value.toFixed(1) + "s";
     }
 
-    function renderSummary(metrics) {
-      const summary = document.getElementById("summary");
-      summary.innerHTML = "";
+    function formatTime(value) {
+      if (!value) return "";
+      const date = new Date(value);
+      return date.toLocaleString();
+    }
 
-      for (const status of statuses) {
-        const card = document.createElement("div");
-        card.className = "card";
+    function escapeHtml(text) {
+      return String(text)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#39;");
+    }
 
-        const value = document.createElement("div");
-        value.className = "value";
-        value.textContent = metrics.jobs[status] || 0;
+    function renderMarkdown(text) {
+      if (window.marked && typeof window.marked.parse === "function") {
+        return window.marked.parse(String(text));
+      }
+      return escapeHtml(text);
+    }
 
-        const label = document.createElement("div");
-        label.className = "label";
-        label.textContent = status;
+    function setConnection(ok, message) {
+      const dot = byId("conn-dot");
+      const text = byId("conn-text");
+      const notice = byId("notice");
 
-        card.appendChild(value);
-        card.appendChild(label);
-        summary.appendChild(card);
+      if (ok) {
+        dot.className = "status-dot";
+        text.textContent = "Connected";
+        notice.style.display = "none";
+        notice.textContent = "";
+      } else {
+        dot.className = "status-dot bad";
+        text.textContent = "Disconnected";
+        notice.style.display = "block";
+        notice.textContent = message || "Cannot reach the Titan API.";
+      }
+    }
+
+    async function fetchJson(url, options) {
+      const response = await fetch(url, options);
+      const text = await response.text();
+      let data = null;
+
+      try {
+        data = JSON.parse(text);
+      } catch (error) {
+        if (!response.ok) {
+          throw new Error("Server error (" + response.status + ")");
+        }
+        throw new Error("Bad response from server");
       }
 
-      const avg = document.createElement("div");
-      avg.className = "card";
-      avg.innerHTML =
-        '<div class="value">' + formatSeconds(metrics.average_duration_seconds) + "</div>" +
-        '<div class="label">avg duration</div>';
-      summary.appendChild(avg);
+      if (!response.ok) {
+        const message = data.detail || "Request failed";
+        throw new Error(message);
+      }
 
-      const tokens = document.createElement("div");
-      tokens.className = "card";
-      tokens.innerHTML =
-        '<div class="value">' + metrics.total_tokens + "</div>" +
-        '<div class="label">total tokens</div>';
-      summary.appendChild(tokens);
+      return data;
+    }
+
+    function renderStats(metrics) {
+      const stats = byId("stats");
+      stats.innerHTML =
+        "<span>Queued<b>" + (metrics.jobs.queued || 0) + "</b></span>" +
+        "<span>Running<b>" + (metrics.jobs.running || 0) + "</b></span>" +
+        "<span>Completed<b>" + (metrics.jobs.completed || 0) + "</b></span>" +
+        "<span>Failed<b>" + (metrics.jobs.failed || 0) + "</b></span>" +
+        "<span>Tokens<b>" + (metrics.total_tokens || 0) + "</b></span>";
     }
 
     function renderJobs(jobs) {
-      const body = document.getElementById("jobs-body");
-      body.innerHTML = "";
+      const list = byId("jobs-list");
+      byId("jobs-count").textContent = jobs.length ? "(" + jobs.length + ")" : "";
+      list.innerHTML = "";
+
+      if (jobs.length === 0) {
+        list.innerHTML = '<div class="empty">No jobs yet.</div>';
+        return;
+      }
 
       for (const job of jobs) {
-        const row = document.createElement("tr");
+        const item = document.createElement("div");
+        item.className = "job-item" + (job.id === selectedJobId ? " selected" : "");
 
-        if (job.id === selectedJobId) {
-          row.className = "selected";
-        }
-
-        row.onclick = () => {
+        item.onclick = async function () {
           selectedJobId = job.id;
-          loadLogs();
-          loadJobs();
+          renderJobs(jobsCache);
+          await loadSelectedJob();
         };
 
-        const statusCell = document.createElement("td");
+        const top = document.createElement("div");
+        top.className = "job-item-top";
+
         const badge = document.createElement("span");
         badge.className = "badge " + job.status;
         badge.textContent = job.status;
-        statusCell.appendChild(badge);
 
-        const idCell = document.createElement("td");
-        idCell.className = "mono";
-        idCell.textContent = job.id.slice(0, 8);
+        const id = document.createElement("span");
+        id.className = "job-id";
+        id.textContent = shortId(job.id);
 
-        const taskCell = document.createElement("td");
-        taskCell.textContent = job.task.length > 70 ? job.task.slice(0, 70) + "..." : job.task;
+        top.appendChild(badge);
+        top.appendChild(id);
 
-        const durationCell = document.createElement("td");
-        durationCell.textContent = formatSeconds(job.duration_seconds);
+        const task = document.createElement("div");
+        task.className = "job-task";
+        task.textContent = job.task;
 
-        const tokensCell = document.createElement("td");
-        tokensCell.textContent = job.total_tokens === null ? "-" : job.total_tokens;
+        const time = document.createElement("div");
+        time.className = "job-time";
+        time.textContent = formatTime(job.created_at);
 
-        const memoryCell = document.createElement("td");
-        memoryCell.className = "mono";
-        memoryCell.textContent = job.sandbox_memory || "-";
+        item.appendChild(top);
+        item.appendChild(task);
+        item.appendChild(time);
+        list.appendChild(item);
+      }
+    }
 
-        row.appendChild(statusCell);
-        row.appendChild(idCell);
-        row.appendChild(taskCell);
-        row.appendChild(durationCell);
-        row.appendChild(tokensCell);
-        row.appendChild(memoryCell);
-        body.appendChild(row);
+    function renderJobDetail(job, logs) {
+      const container = byId("job-detail");
+      const oldLogs = document.getElementById("logs");
+      const wasNearBottom = !oldLogs || (oldLogs.scrollHeight - oldLogs.scrollTop - oldLogs.clientHeight < 60);
+
+      let html = '<div class="job-detail">';
+      html += '<div class="detail-header">';
+      html += "<div>";
+      html += '<h2 class="detail-title">' + escapeHtml(job.task) + "</h2>";
+      html += '<div class="meta">';
+      html += "<span>" + escapeHtml(shortId(job.id)) + "</span>";
+      html += "<span>Created " + escapeHtml(formatTime(job.created_at)) + "</span>";
+      html += "<span>Duration " + formatDuration(job.duration_seconds) + "</span>";
+      html += "<span>Tokens " + (job.total_tokens === null ? "-" : job.total_tokens) + "</span>";
+      html += "<span>LLM " + formatDuration(job.llm_seconds) + "</span>";
+      html += "<span>Memory " + escapeHtml(job.sandbox_memory || "-") + "</span>";
+      html += "</div>";
+      html += "</div>";
+      html += '<div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">';
+      html += '<span class="badge ' + job.status + '">' + escapeHtml(job.status) + "</span>";
+      html += '<a class="action-link" href="/jobs/' + encodeURIComponent(job.id) + '/download">Download Files</a>';
+      if (["pending", "queued", "running"].includes(job.status)) {
+        html += '<button id="cancel-button" class="secondary" type="button">Cancel</button>';
+      } else {
+        html += '<button id="delete-button" class="secondary" type="button">Delete</button>';
+      }
+      html += "</div>";
+      html += "</div>";
+
+      html += '<div class="detail-grid">';
+
+      html += '<div class="panel"><div class="panel-title">Conversation</div><div class="panel-body">';
+      html += '<div class="message"><div class="message-role">You</div><div class="message-body">' + escapeHtml(job.task) + '</div></div>';
+
+      if (job.result) {
+        html += '<div class="message"><div class="message-role">Titan</div><div class="message-body markdown">' + renderMarkdown(job.result) + '</div></div>';
+      } else if (job.error) {
+        html += '<div class="message"><div class="message-role">Error</div><div class="error-box">' + escapeHtml(job.error) + '</div></div>';
+      } else if (job.status === "cancelled") {
+        html += '<div class="message"><div class="message-role">Titan</div><div class="message-body">This job was cancelled.</div></div>';
+      } else {
+        html += '<div class="message"><div class="message-role">Titan</div><div class="message-body">Working on this task. The page will update automatically.</div></div>';
+      }
+
+      html += "</div></div>";
+
+      html += '<div class="panel"><div class="panel-title">Execution Log</div><div class="logs" id="logs">';
+      if (logs.length === 0) {
+        html += '<div class="log-line">No logs yet.</div>';
+      } else {
+        for (const log of logs) {
+          const time = new Date(log.timestamp).toLocaleTimeString();
+          html += '<div class="log-line">';
+          html += '<span class="log-time">' + escapeHtml(time) + '</span> ';
+          html += '<span class="log-type">[' + escapeHtml(log.event_type) + ']</span> ';
+          html += escapeHtml(log.content || "");
+          html += '</div>';
+        }
+      }
+      html += "</div></div>";
+      html += "</div>";
+      html += "</div>";
+
+      container.innerHTML = html;
+
+      const logsEl = document.getElementById("logs");
+      if (logsEl && wasNearBottom) {
+        logsEl.scrollTop = logsEl.scrollHeight;
+      }
+
+      const cancelButton = document.getElementById("cancel-button");
+      if (cancelButton) {
+        cancelButton.onclick = async function () {
+          cancelButton.disabled = true;
+          cancelButton.textContent = "Cancelling...";
+          try {
+            await fetchJson("/jobs/" + job.id + "/cancel", { method: "POST" });
+            await refresh();
+          } catch (error) {
+            alert(error.message);
+            cancelButton.disabled = false;
+            cancelButton.textContent = "Cancel";
+          }
+        };
+      }
+
+      const deleteButton = document.getElementById("delete-button");
+      if (deleteButton) {
+        deleteButton.onclick = async function () {
+          deleteButton.disabled = true;
+          deleteButton.textContent = "Deleting...";
+          try {
+            await fetchJson("/jobs/" + job.id, { method: "DELETE" });
+            if (selectedJobId === job.id) {
+              selectedJobId = null;
+              byId("job-detail").innerHTML = '<div class="empty">Job deleted. Select another job or submit a new task.</div>';
+            }
+            await refresh();
+          } catch (error) {
+            alert(error.message);
+            deleteButton.disabled = false;
+            deleteButton.textContent = "Delete";
+          }
+        };
       }
     }
 
     async function loadMetrics() {
-      const response = await fetch("/metrics");
-      const metrics = await response.json();
-      renderSummary(metrics);
+      const metrics = await fetchJson("/metrics");
+      renderStats(metrics);
     }
 
     async function loadJobs() {
-      const response = await fetch("/jobs");
-      const jobs = await response.json();
+      const jobs = await fetchJson("/jobs");
+      jobsCache = jobs;
       renderJobs(jobs);
+
+      if (selectedJobId === null && jobs.length > 0) {
+        selectedJobId = jobs[0].id;
+        renderJobs(jobsCache);
+      }
+
+      const stillExists = jobs.some(function (job) { return job.id === selectedJobId; });
+      if (!stillExists && jobs.length > 0) {
+        selectedJobId = jobs[0].id;
+        renderJobs(jobsCache);
+      }
     }
 
-    async function loadLogs() {
-      const logsElement = document.getElementById("logs");
-      const titleElement = document.getElementById("log-title");
-
-      if (selectedJobId === null) {
-        return;
-      }
-
-      titleElement.textContent = selectedJobId.slice(0, 8);
-
-      const response = await fetch("/jobs/" + selectedJobId + "/logs");
-      const logs = await response.json();
-
-      if (logs.length === 0) {
-        logsElement.textContent = "No logs yet.";
-        return;
-      }
-
-      const lines = logs.map((log) => {
-        const time = new Date(log.timestamp).toLocaleTimeString();
-        return time + "  " + log.event_type + "  " + (log.content || "");
-      });
-
-      logsElement.textContent = lines.join("\n");
+    async function loadSelectedJob() {
+      if (selectedJobId === null) return;
+      const job = await fetchJson("/jobs/" + selectedJobId);
+      const logs = await fetchJson("/jobs/" + selectedJobId + "/logs");
+      renderJobDetail(job, logs);
     }
 
     async function refresh() {
-      await loadMetrics();
-      await loadJobs();
-      await loadLogs();
+      try {
+        await loadMetrics();
+        await loadJobs();
+        if (selectedJobId !== null) {
+          await loadSelectedJob();
+        }
+        setConnection(true);
+      } catch (error) {
+        setConnection(false, "Cannot reach the Titan API. Make sure Docker Compose is running.");
+      }
     }
+
+    async function submitTask() {
+      const input = byId("task-input");
+      const button = byId("run-button");
+      const task = input.value.trim();
+
+      if (task === "") {
+        input.focus();
+        return;
+      }
+
+      button.disabled = true;
+      button.textContent = "Starting...";
+
+      try {
+        const job = await fetchJson("/jobs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ task: task }),
+        });
+
+        input.value = "";
+        selectedJobId = job.id;
+        await refresh();
+      } catch (error) {
+        alert(error.message);
+      } finally {
+        button.disabled = false;
+        button.textContent = "Run Task";
+      }
+    }
+
+    byId("run-button").addEventListener("click", submitTask);
+    byId("clear-button").addEventListener("click", function () {
+      byId("task-input").value = "";
+      byId("task-input").focus();
+    });
+    byId("example-button").addEventListener("click", function () {
+      byId("task-input").value = EXAMPLE_TASK;
+      byId("task-input").focus();
+    });
+    byId("clear-finished-button").addEventListener("click", async function () {
+      const button = byId("clear-finished-button");
+      button.disabled = true;
+      try {
+        const jobs = await fetchJson("/jobs");
+        for (const job of jobs) {
+          if (!["pending", "queued", "running"].includes(job.status)) {
+            await fetchJson("/jobs/" + job.id, { method: "DELETE" });
+            if (selectedJobId === job.id) {
+              selectedJobId = null;
+            }
+          }
+        }
+        await refresh();
+        if (selectedJobId === null) {
+          byId("job-detail").innerHTML = '<div class="empty">Finished jobs cleared.</div>';
+        }
+      } catch (error) {
+        alert(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    byId("task-input").addEventListener("keydown", function (event) {
+      if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+        submitTask();
+      }
+    });
 
     refresh();
     setInterval(refresh, 2000);

@@ -1,3 +1,6 @@
+import main
+
+
 def test_create_job(client):
     response = client.post("/jobs", json={"task": "write a hello world script"})
 
@@ -95,3 +98,57 @@ def test_get_job_logs_not_found(client):
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Job not found"
+
+
+def test_delete_job(client):
+    create_response = client.post("/jobs", json={"task": "delete me"})
+    job_id = create_response.json()["id"]
+    client.post(f"/jobs/{job_id}/cancel")
+
+    response = client.delete(f"/jobs/{job_id}")
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "deleted"
+
+    get_response = client.get(f"/jobs/{job_id}")
+    assert get_response.status_code == 404
+
+
+def test_delete_running_job_is_rejected(client):
+    create_response = client.post("/jobs", json={"task": "running job"})
+    job_id = create_response.json()["id"]
+
+    response = client.delete(f"/jobs/{job_id}")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Cancel the job before deleting it"
+
+
+def test_list_job_files(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "WORKSPACE_ROOT", str(tmp_path))
+    create_response = client.post("/jobs", json={"task": "files"})
+    job_id = create_response.json()["id"]
+
+    workspace = tmp_path / job_id
+    workspace.mkdir()
+    (workspace / "hello.py").write_text("print('hi')")
+
+    response = client.get(f"/jobs/{job_id}/files")
+
+    assert response.status_code == 200
+    assert response.json()["files"] == ["hello.py"]
+
+
+def test_download_job_workspace(client, monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "WORKSPACE_ROOT", str(tmp_path))
+    create_response = client.post("/jobs", json={"task": "download"})
+    job_id = create_response.json()["id"]
+
+    workspace = tmp_path / job_id
+    workspace.mkdir()
+    (workspace / "hello.py").write_text("print('hi')")
+
+    response = client.get(f"/jobs/{job_id}/download")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"

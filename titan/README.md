@@ -41,6 +41,10 @@ curl -X POST http://localhost:8000/agent/run \
 
 Open http://localhost:8000/ to see job status, logs, durations, and token usage.
 
+## Benchmarks
+
+See `BENCHMARKS.md` for the benchmark harness and results template.
+
 ## Run tests
 
 ```bash

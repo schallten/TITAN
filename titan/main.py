@@ -1,4 +1,5 @@
 import asyncio
+import io
 import json
 import logging
 import os
@@ -6,12 +7,13 @@ import subprocess
 import tempfile
 import time
 import uuid
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, computed_field
 from sqlalchemy import (
     Column,
@@ -408,6 +410,75 @@ def get_job_logs(job_id: str, db: Session = Depends(get_db)):
     return logs
 
 
+@app.delete("/jobs/{job_id}")
+def delete_job(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).filter(Job.id == job_id).first()
+
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    if job.status in [JOB_STATUS_RUNNING, JOB_STATUS_QUEUED, JOB_STATUS_PENDING]:
+        raise HTTPException(status_code=400, detail="Cancel the job before deleting it")
+
+    db.query(ExecutionLog).filter(ExecutionLog.job_id == job_id).delete()
+    db.delete(job)
+    db.commit()
+
+    return {"status": "deleted", "id": job_id}
+
+
+def get_job_workspace(job_id):
+    workspace = os.path.join(WORKSPACE_ROOT, job_id)
+    if not os.path.exists(workspace):
+        raise HTTPException(status_code=404, detail="Workspace not found")
+    return workspace
+
+
+@app.get("/jobs/{job_id}/files")
+def list_job_files(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).filter(Job.id == job_id).first()
+
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    workspace = get_job_workspace(job_id)
+    files = []
+
+    for root, dirs, filenames in os.walk(workspace):
+        dirs.sort()
+        filenames.sort()
+        for name in filenames:
+            full_path = os.path.join(root, name)
+            rel_path = os.path.relpath(full_path, workspace)
+            files.append(rel_path)
+
+    return {"job_id": job_id, "files": files}
+
+
+@app.get("/jobs/{job_id}/download")
+def download_job_workspace(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).filter(Job.id == job_id).first()
+
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    workspace = get_job_workspace(job_id)
+    buffer = io.BytesIO()
+
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zip_file:
+        for root, dirs, filenames in os.walk(workspace):
+            dirs.sort()
+            filenames.sort()
+            for name in filenames:
+                full_path = os.path.join(root, name)
+                rel_path = os.path.relpath(full_path, workspace)
+                zip_file.write(full_path, rel_path)
+
+    buffer.seek(0)
+    headers = {"Content-Disposition": 'attachment; filename="' + job_id + '.zip"'}
+    return StreamingResponse(buffer, media_type="application/zip", headers=headers)
+
+
 SYSTEM_PROMPT = """You are a coding agent working inside an isolated workspace.
 Use the available tools to complete the task.
 When the task is done, reply with a short summary and no tool calls."""
@@ -554,10 +625,11 @@ def tool_list_files(args, workspace):
     return "\n".join(entries)
 
 
-def make_workspace():
+def make_workspace(name=""):
     os.makedirs(WORKSPACE_ROOT, exist_ok=True)
-    workspace_name = "job-" + str(uuid.uuid4())
-    workspace = os.path.join(WORKSPACE_ROOT, workspace_name)
+    if name == "":
+        name = "job-" + str(uuid.uuid4())
+    workspace = os.path.join(WORKSPACE_ROOT, name)
     os.makedirs(workspace, exist_ok=True)
     os.chmod(workspace, 0o777)
     return workspace
@@ -834,12 +906,17 @@ def run_job(job_id):
         add_log(db, job_id, "job_started", job.task)
         logger.info("Job %s started", job_id)
 
-        workspace = make_workspace()
+        workspace = make_workspace(job_id)
         container_name = ""
         sandbox_memory = None
 
         try:
-            container_name = start_sandbox(workspace)
+            try:
+                container_name = start_sandbox(workspace)
+            except FileNotFoundError:
+                logger.warning("Docker not found, running commands locally")
+                container_name = ""
+
             outcome = run_agent(
                 job.task,
                 workspace,
@@ -905,7 +982,12 @@ def run_agent_endpoint(request: AgentRunRequest):
     container_name = ""
 
     try:
-        container_name = start_sandbox(workspace)
+        try:
+            container_name = start_sandbox(workspace)
+        except FileNotFoundError:
+            logger.warning("Docker not found, running commands locally")
+            container_name = ""
+
         outcome = run_agent(task, workspace, container_name)
     except httpx.HTTPError as error:
         raise HTTPException(status_code=502, detail="LLM request failed: " + str(error))
