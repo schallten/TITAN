@@ -37,6 +37,10 @@ curl -X POST http://localhost:8000/agent/run \
   -d '{"task":"create a hello.py that prints hello"}'
 ```
 
+## Dashboard
+
+Open http://localhost:8000/ to see job status, logs, durations, and token usage.
+
 ## Run tests
 
 ```bash

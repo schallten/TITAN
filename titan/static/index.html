@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TITAN</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --border: #262b36;
+      --text: #e6e9ef;
+      --muted: #8b93a5;
+      --accent: #4f9dff;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+    }
+
+    header h1 {
+      margin: 0;
+      letter-spacing: 2px;
+    }
+
+    .tagline {
+      margin: 4px 0 24px;
+      color: var(--muted);
+    }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    .card .value {
+      font-size: 22px;
+      font-family: ui-monospace, monospace;
+    }
+
+    .card .label {
+      margin-top: 4px;
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    h2 {
+      font-size: 15px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--muted);
+      margin: 24px 0 10px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    th {
+      color: var(--muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: #1d212b; }
+    tbody tr.selected { background: #1f2a3d; }
+
+    .mono { font-family: ui-monospace, monospace; }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+    }
+
+    .badge.running { color: var(--accent); border-color: var(--accent); }
+    .badge.completed { color: #4ade80; border-color: #4ade80; }
+    .badge.failed, .badge.timed_out { color: #f87171; border-color: #f87171; }
+    .badge.cancelled { color: #fbbf24; border-color: #fbbf24; }
+
+    pre {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      min-height: 140px;
+      max-height: 420px;
+      overflow: auto;
+      color: var(--muted);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>TITAN</h1>
+    <p class="tagline">Total Intelligence Task Automation Network</p>
+  </header>
+
+  <section id="summary" class="cards"></section>
+
+  <section>
+    <h2>Jobs</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Status</th>
+          <th>ID</th>
+          <th>Task</th>
+          <th>Duration</th>
+          <th>Tokens</th>
+          <th>Memory</th>
+        </tr>
+      </thead>
+      <tbody id="jobs-body"></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Logs <span id="log-title" class="mono"></span></h2>
+    <pre id="logs">Select a job to see its logs.</pre>
+  </section>
+
+  <script>
+    const statuses = [
+      "pending", "queued", "running",
+      "completed", "failed", "cancelled", "timed_out",
+    ];
+
+    let selectedJobId = null;
+
+    function formatSeconds(value) {
+      if (value === null || value === undefined) return "-";
+      return value.toFixed(1) + "s";
+    }
+
+    function renderSummary(metrics) {
+      const summary = document.getElementById("summary");
+      summary.innerHTML = "";
+
+      for (const status of statuses) {
+        const card = document.createElement("div");
+        card.className = "card";
+
+        const value = document.createElement("div");
+        value.className = "value";
+        value.textContent = metrics.jobs[status] || 0;
+
+        const label = document.createElement("div");
+        label.className = "label";
+        label.textContent = status;
+
+        card.appendChild(value);
+        card.appendChild(label);
+        summary.appendChild(card);
+      }
+
+      const avg = document.createElement("div");
+      avg.className = "card";
+      avg.innerHTML =
+        '<div class="value">' + formatSeconds(metrics.average_duration_seconds) + "</div>" +
+        '<div class="label">avg duration</div>';
+      summary.appendChild(avg);
+
+      const tokens = document.createElement("div");
+      tokens.className = "card";
+      tokens.innerHTML =
+        '<div class="value">' + metrics.total_tokens + "</div>" +
+        '<div class="label">total tokens</div>';
+      summary.appendChild(tokens);
+    }
+
+    function renderJobs(jobs) {
+      const body = document.getElementById("jobs-body");
+      body.innerHTML = "";
+
+      for (const job of jobs) {
+        const row = document.createElement("tr");
+
+        if (job.id === selectedJobId) {
+          row.className = "selected";
+        }
+
+        row.onclick = () => {
+          selectedJobId = job.id;
+          loadLogs();
+          loadJobs();
+        };
+
+        const statusCell = document.createElement("td");
+        const badge = document.createElement("span");
+        badge.className = "badge " + job.status;
+        badge.textContent = job.status;
+        statusCell.appendChild(badge);
+
+        const idCell = document.createElement("td");
+        idCell.className = "mono";
+        idCell.textContent = job.id.slice(0, 8);
+
+        const taskCell = document.createElement("td");
+        taskCell.textContent = job.task.length > 70 ? job.task.slice(0, 70) + "..." : job.task;
+
+        const durationCell = document.createElement("td");
+        durationCell.textContent = formatSeconds(job.duration_seconds);
+
+        const tokensCell = document.createElement("td");
+        tokensCell.textContent = job.total_tokens === null ? "-" : job.total_tokens;
+
+        const memoryCell = document.createElement("td");
+        memoryCell.className = "mono";
+        memoryCell.textContent = job.sandbox_memory || "-";
+
+        row.appendChild(statusCell);
+        row.appendChild(idCell);
+        row.appendChild(taskCell);
+        row.appendChild(durationCell);
+        row.appendChild(tokensCell);
+        row.appendChild(memoryCell);
+        body.appendChild(row);
+      }
+    }
+
+    async function loadMetrics() {
+      const response = await fetch("/metrics");
+      const metrics = await response.json();
+      renderSummary(metrics);
+    }
+
+    async function loadJobs() {
+      const response = await fetch("/jobs");
+      const jobs = await response.json();
+      renderJobs(jobs);
+    }
+
+    async function loadLogs() {
+      const logsElement = document.getElementById("logs");
+      const titleElement = document.getElementById("log-title");
+
+      if (selectedJobId === null) {
+        return;
+      }
+
+      titleElement.textContent = selectedJobId.slice(0, 8);
+
+      const response = await fetch("/jobs/" + selectedJobId + "/logs");
+      const logs = await response.json();
+
+      if (logs.length === 0) {
+        logsElement.textContent = "No logs yet.";
+        return;
+      }
+
+      const lines = logs.map((log) => {
+        const time = new Date(log.timestamp).toLocaleTimeString();
+        return time + "  " + log.event_type + "  " + (log.content || "");
+      });
+
+      logsElement.textContent = lines.join("\n");
+    }
+
+    async function refresh() {
+      await loadMetrics();
+      await loadJobs();
+      await loadLogs();
+    }
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

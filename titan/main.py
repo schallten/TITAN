@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import subprocess
 import tempfile
@@ -10,8 +11,19 @@ from pathlib import Path
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
-from pydantic import BaseModel
-from sqlalchemy import Column, DateTime, String, Text, create_engine, text
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, computed_field
+from sqlalchemy import (
+    Column,
+    DateTime,
+    Float,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    func,
+    text,
+)
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 DATABASE_URL = os.getenv(
@@ -27,6 +39,17 @@ AGENT_MAX_ITERATIONS = int(os.getenv("AGENT_MAX_ITERATIONS", "20"))
 AGENT_MAX_SECONDS = int(os.getenv("AGENT_MAX_SECONDS", "300"))
 TOOL_OUTPUT_MAX_CHARS = int(os.getenv("TOOL_OUTPUT_MAX_CHARS", "10000"))
 COMMAND_TIMEOUT_SECONDS = int(os.getenv("COMMAND_TIMEOUT_SECONDS", "60"))
+
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+LLM_MAX_ATTEMPTS = int(os.getenv("LLM_MAX_ATTEMPTS", "3"))
+LLM_RETRY_SECONDS = float(os.getenv("LLM_RETRY_SECONDS", "2"))
+LLM_TIMEOUT_SECONDS = int(os.getenv("LLM_TIMEOUT_SECONDS", "60"))
+
+logging.basicConfig(
+    level=LOG_LEVEL,
+    format="%(asctime)s %(levelname)s %(name)s %(message)s",
+)
+logger = logging.getLogger("titan")
 
 WORKSPACE_ROOT = os.getenv("WORKSPACE_ROOT", "/workspaces")
 WORKSPACE_VOLUME = os.getenv("WORKSPACE_VOLUME", "titan_workspaces")
@@ -45,6 +68,8 @@ Base = declarative_base()
 
 app = FastAPI(title="Titan")
 
+STATIC_DIR = Path(__file__).parent / "static"
+
 
 class Job(Base):
     __tablename__ = "jobs"
@@ -57,6 +82,9 @@ class Job(Base):
     created_at = Column(DateTime(timezone=True), nullable=False)
     started_at = Column(DateTime(timezone=True), nullable=True)
     completed_at = Column(DateTime(timezone=True), nullable=True)
+    total_tokens = Column(Integer, nullable=True)
+    llm_seconds = Column(Float, nullable=True)
+    sandbox_memory = Column(String, nullable=True)
 
 
 class ExecutionLog(Base):
@@ -82,8 +110,18 @@ class JobResponse(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+    total_tokens: int | None
+    llm_seconds: float | None
+    sandbox_memory: str | None
 
     model_config = {"from_attributes": True}
+
+    @computed_field
+    @property
+    def duration_seconds(self) -> float | None:
+        if self.started_at is None or self.completed_at is None:
+            return None
+        return (self.completed_at - self.started_at).total_seconds()
 
 
 class LogResponse(BaseModel):
@@ -106,7 +144,7 @@ JOB_STATUS_TIMED_OUT = "timed_out"
 
 ALLOWED_STATUS_CHANGES = {
     JOB_STATUS_PENDING: [JOB_STATUS_QUEUED, JOB_STATUS_CANCELLED],
-    JOB_STATUS_QUEUED: [JOB_STATUS_RUNNING, JOB_STATUS_CANCELLED],
+    JOB_STATUS_QUEUED: [JOB_STATUS_RUNNING, JOB_STATUS_CANCELLED, JOB_STATUS_FAILED],
     JOB_STATUS_RUNNING: [
         JOB_STATUS_COMPLETED,
         JOB_STATUS_FAILED,
@@ -118,6 +156,8 @@ ALLOWED_STATUS_CHANGES = {
     JOB_STATUS_CANCELLED: [],
     JOB_STATUS_TIMED_OUT: [],
 }
+
+ALL_STATUSES = list(ALLOWED_STATUS_CHANGES.keys())
 
 
 def get_db():
@@ -179,10 +219,61 @@ def add_log(db, job_id, event_type, content):
     return log
 
 
+def recover_jobs():
+    db = SessionLocal()
+
+    try:
+        stale_jobs = (
+            db.query(Job)
+            .filter(Job.status.in_([JOB_STATUS_QUEUED, JOB_STATUS_RUNNING]))
+            .all()
+        )
+
+        for job in stale_jobs:
+            change_job_status(job, JOB_STATUS_FAILED)
+            job.error = "Application restarted before the job finished"
+            db.commit()
+            add_log(db, job.id, "job_failed", job.error)
+            logger.warning("Marked stale job %s as failed", job.id)
+    finally:
+        db.close()
+
+
+def cleanup_orphan_containers():
+    try:
+        result = subprocess.run(
+            ["docker", "ps", "-q", "--filter", "name=titan-sandbox-"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except Exception:
+        logger.warning("Could not list orphan containers")
+        return
+
+    container_ids = result.stdout.split()
+
+    for container_id in container_ids:
+        try:
+            subprocess.run(
+                ["docker", "rm", "-f", container_id],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            logger.warning("Removed orphan container %s", container_id)
+        except Exception:
+            logger.warning("Could not remove orphan container %s", container_id)
+
+
 @app.on_event("startup")
 def startup():
-    if check_database():
-        Base.metadata.create_all(bind=engine)
+    if not check_database():
+        return
+
+    Base.metadata.create_all(bind=engine)
+    recover_jobs()
+    cleanup_orphan_containers()
 
 
 @app.get("/health")
@@ -193,6 +284,40 @@ def health():
         return {"status": "ok", "database": "connected"}
 
     return {"status": "error", "database": "not_connected"}
+
+
+@app.get("/metrics")
+def metrics(db: Session = Depends(get_db)):
+    job_counts = {}
+    for status in ALL_STATUSES:
+        job_counts[status] = db.query(Job).filter(Job.status == status).count()
+
+    completed_jobs = db.query(Job).filter(Job.status == JOB_STATUS_COMPLETED).all()
+    durations = []
+
+    for job in completed_jobs:
+        if job.started_at is not None and job.completed_at is not None:
+            durations.append((job.completed_at - job.started_at).total_seconds())
+
+    if durations:
+        average_duration = round(sum(durations) / len(durations), 2)
+    else:
+        average_duration = None
+
+    total_tokens = db.query(func.coalesce(func.sum(Job.total_tokens), 0)).scalar()
+    llm_seconds = db.query(func.coalesce(func.sum(Job.llm_seconds), 0)).scalar()
+
+    return {
+        "jobs": job_counts,
+        "average_duration_seconds": average_duration,
+        "total_tokens": int(total_tokens),
+        "llm_seconds": round(float(llm_seconds), 2),
+    }
+
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.post("/jobs", response_model=JobResponse)
@@ -341,6 +466,16 @@ TOOL_DEFINITIONS = [
 ]
 
 
+def should_retry_llm(response):
+    return response.status_code == 429 or response.status_code >= 500
+
+
+def sleep_before_llm_retry(attempt):
+    wait_seconds = LLM_RETRY_SECONDS * attempt
+    logger.warning("LLM call failed, retrying in %s seconds", wait_seconds)
+    time.sleep(wait_seconds)
+
+
 def call_llm(messages):
     url = OPENROUTER_BASE_URL + "/chat/completions"
     headers = {"Authorization": "Bearer " + OPENROUTER_API_KEY}
@@ -350,11 +485,34 @@ def call_llm(messages):
         "tools": TOOL_DEFINITIONS,
     }
 
-    response = httpx.post(url, json=payload, headers=headers, timeout=60)
-    response.raise_for_status()
+    attempt = 1
 
-    data = response.json()
-    return data["choices"][0]["message"]
+    while True:
+        try:
+            response = httpx.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=LLM_TIMEOUT_SECONDS,
+            )
+        except httpx.HTTPError:
+            if attempt >= LLM_MAX_ATTEMPTS:
+                raise
+            sleep_before_llm_retry(attempt)
+            attempt += 1
+            continue
+
+        if should_retry_llm(response) and attempt < LLM_MAX_ATTEMPTS:
+            sleep_before_llm_retry(attempt)
+            attempt += 1
+            continue
+
+        response.raise_for_status()
+
+        data = response.json()
+        message = data["choices"][0]["message"]
+        message["_usage"] = data.get("usage") or {}
+        return message
 
 
 def workspace_path(workspace, path):
@@ -434,10 +592,20 @@ def start_sandbox(workspace):
         "infinity",
     ]
 
-    result = subprocess.run(command, capture_output=True, text=True)
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("Sandbox did not start in time")
+
     if result.returncode != 0:
         raise RuntimeError("Could not start sandbox: " + result.stderr)
 
+    logger.info("Started sandbox %s", container_name)
     return container_name
 
 
@@ -471,11 +639,43 @@ def stop_sandbox(container_name):
     if container_name == "":
         return
 
-    subprocess.run(
-        ["docker", "rm", "-f", container_name],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        subprocess.run(
+            ["docker", "rm", "-f", container_name],
+            capture_output=True,
+            text=True,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+        logger.info("Stopped sandbox %s", container_name)
+    except Exception:
+        logger.warning("Could not stop sandbox %s", container_name)
+
+
+def get_sandbox_memory(container_name):
+    if container_name == "":
+        return None
+
+    try:
+        result = subprocess.run(
+            [
+                "docker",
+                "stats",
+                "--no-stream",
+                "--format",
+                "{{.MemUsage}}",
+                container_name,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except Exception:
+        return None
+
+    if result.returncode != 0:
+        return None
+
+    return result.stdout.strip()
 
 
 def run_command_local(command, workspace):
@@ -536,15 +736,22 @@ def run_agent(task, workspace, container_name="", should_cancel=None):
         {"role": "user", "content": task},
     ]
     start_time = time.time()
+    total_tokens = 0
+    llm_seconds = 0.0
 
     for iteration in range(AGENT_MAX_ITERATIONS):
         if should_cancel is not None and should_cancel():
-            return {"result": "Agent cancelled", "iterations": iteration}
+            return make_outcome("Agent cancelled", iteration, total_tokens, llm_seconds)
 
         if time.time() - start_time > AGENT_MAX_SECONDS:
-            return {"result": "Agent timed out", "iterations": iteration}
+            return make_outcome("Agent timed out", iteration, total_tokens, llm_seconds)
 
+        llm_start = time.time()
         message = call_llm(messages)
+        llm_seconds += time.time() - llm_start
+
+        usage = message.get("_usage") or {}
+        total_tokens += usage.get("total_tokens", 0)
 
         tool_calls = message.get("tool_calls") or []
         clean_message = {"role": "assistant", "content": message.get("content")}
@@ -553,10 +760,12 @@ def run_agent(task, workspace, container_name="", should_cancel=None):
         messages.append(clean_message)
 
         if not tool_calls:
-            return {
-                "result": message.get("content") or "",
-                "iterations": iteration + 1,
-            }
+            return make_outcome(
+                message.get("content") or "",
+                iteration + 1,
+                total_tokens,
+                llm_seconds,
+            )
 
         for call in tool_calls:
             function = call["function"]
@@ -573,9 +782,20 @@ def run_agent(task, workspace, container_name="", should_cancel=None):
                 }
             )
 
+    return make_outcome(
+        "Agent reached the maximum number of iterations",
+        AGENT_MAX_ITERATIONS,
+        total_tokens,
+        llm_seconds,
+    )
+
+
+def make_outcome(result, iterations, total_tokens, llm_seconds):
     return {
-        "result": "Agent reached the maximum number of iterations",
-        "iterations": AGENT_MAX_ITERATIONS,
+        "result": result,
+        "iterations": iterations,
+        "total_tokens": total_tokens,
+        "llm_seconds": round(llm_seconds, 3),
     }
 
 
@@ -585,7 +805,10 @@ def is_job_cancelled(job_id):
 
 async def execute_job(job_id):
     async with job_semaphore:
-        await asyncio.to_thread(run_job, job_id)
+        try:
+            await asyncio.to_thread(run_job, job_id)
+        except Exception:
+            logger.exception("Job %s crashed", job_id)
 
 
 def run_job(job_id):
@@ -598,6 +821,7 @@ def run_job(job_id):
             return
 
         if job.status not in (JOB_STATUS_PENDING, JOB_STATUS_QUEUED):
+            cancelled_job_ids.discard(job_id)
             return
 
         if job.status == JOB_STATUS_PENDING:
@@ -608,9 +832,11 @@ def run_job(job_id):
         db.refresh(job)
 
         add_log(db, job_id, "job_started", job.task)
+        logger.info("Job %s started", job_id)
 
         workspace = make_workspace()
         container_name = ""
+        sandbox_memory = None
 
         try:
             container_name = start_sandbox(workspace)
@@ -620,6 +846,7 @@ def run_job(job_id):
                 container_name,
                 should_cancel=lambda: is_job_cancelled(job_id),
             )
+            sandbox_memory = get_sandbox_memory(container_name)
         except Exception as error:
             db.refresh(job)
 
@@ -629,15 +856,21 @@ def run_job(job_id):
                 db.commit()
 
             add_log(db, job_id, "job_failed", str(error))
+            logger.error("Job %s failed: %s", job_id, error)
             return
         finally:
             stop_sandbox(container_name)
 
         db.refresh(job)
 
+        job.total_tokens = outcome.get("total_tokens", 0)
+        job.llm_seconds = outcome.get("llm_seconds", 0.0)
+        job.sandbox_memory = sandbox_memory
+
         if job.status == JOB_STATUS_CANCELLED:
             cancelled_job_ids.discard(job_id)
             add_log(db, job_id, "job_cancelled", "Job cancelled during execution")
+            logger.info("Job %s cancelled", job_id)
             return
 
         if outcome["result"] == "Agent timed out":
@@ -645,6 +878,7 @@ def run_job(job_id):
             job.error = outcome["result"]
             db.commit()
             add_log(db, job_id, "job_timed_out", outcome["result"])
+            logger.warning("Job %s timed out", job_id)
             return
 
         change_job_status(job, JOB_STATUS_COMPLETED)
@@ -652,6 +886,7 @@ def run_job(job_id):
         db.commit()
 
         add_log(db, job_id, "job_finished", outcome["result"])
+        logger.info("Job %s completed", job_id)
     finally:
         db.close()
 

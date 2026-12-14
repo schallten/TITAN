@@ -27,7 +27,7 @@ def test_run_in_sandbox_calls_docker_exec(monkeypatch):
 def test_start_sandbox_builds_docker_run(monkeypatch):
     calls = []
 
-    def fake_run(command, capture_output, text):
+    def fake_run(command, capture_output, text, timeout=None):
         calls.append(command)
 
         class Result:
@@ -53,7 +53,7 @@ def test_start_sandbox_builds_docker_run(monkeypatch):
 def test_stop_sandbox_calls_docker_rm(monkeypatch):
     calls = []
 
-    def fake_run(command, capture_output, text):
+    def fake_run(command, capture_output, text, timeout=None):
         calls.append(command)
 
         class Result:
