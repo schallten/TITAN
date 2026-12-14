@@ -45,3 +45,7 @@ Create a Python script called calc.py with add(a,b) and subtract(a,b). Create te
 - `GET /jobs/{id}/logs` — get job logs
 - `POST /jobs/{id}/cancel` — cancel a job
 - `GET /metrics` — view run metrics
+
+## AI disclosure
+
+Some parts of this project were created with AI assistance. All AI-assisted changes were reviewed and integrated by the project author.
