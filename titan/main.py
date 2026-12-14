@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -8,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import Column, DateTime, String, Text, create_engine, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
@@ -26,6 +27,17 @@ AGENT_MAX_ITERATIONS = int(os.getenv("AGENT_MAX_ITERATIONS", "20"))
 AGENT_MAX_SECONDS = int(os.getenv("AGENT_MAX_SECONDS", "300"))
 TOOL_OUTPUT_MAX_CHARS = int(os.getenv("TOOL_OUTPUT_MAX_CHARS", "10000"))
 COMMAND_TIMEOUT_SECONDS = int(os.getenv("COMMAND_TIMEOUT_SECONDS", "60"))
+
+WORKSPACE_ROOT = os.getenv("WORKSPACE_ROOT", "/workspaces")
+WORKSPACE_VOLUME = os.getenv("WORKSPACE_VOLUME", "titan_workspaces")
+SANDBOX_IMAGE = os.getenv("SANDBOX_IMAGE", "titan-sandbox:latest")
+SANDBOX_MEMORY = os.getenv("SANDBOX_MEMORY", "256m")
+SANDBOX_CPUS = os.getenv("SANDBOX_CPUS", "0.5")
+SANDBOX_NETWORK = os.getenv("SANDBOX_NETWORK", "none")
+
+MAX_CONCURRENT_JOBS = int(os.getenv("MAX_CONCURRENT_JOBS", "5"))
+job_semaphore = asyncio.Semaphore(MAX_CONCURRENT_JOBS)
+cancelled_job_ids = set()
 
 engine = create_engine(DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -47,6 +59,16 @@ class Job(Base):
     completed_at = Column(DateTime(timezone=True), nullable=True)
 
 
+class ExecutionLog(Base):
+    __tablename__ = "execution_logs"
+
+    id = Column(String(36), primary_key=True)
+    job_id = Column(String(36), nullable=False)
+    event_type = Column(String, nullable=False)
+    content = Column(Text, nullable=True)
+    timestamp = Column(DateTime(timezone=True), nullable=False)
+
+
 class CreateJobRequest(BaseModel):
     task: str
 
@@ -60,6 +82,16 @@ class JobResponse(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class LogResponse(BaseModel):
+    id: str
+    job_id: str
+    event_type: str
+    content: str | None
+    timestamp: datetime
 
     model_config = {"from_attributes": True}
 
@@ -134,6 +166,19 @@ def change_job_status(job, new_status):
     return job
 
 
+def add_log(db, job_id, event_type, content):
+    log = ExecutionLog(
+        id=str(uuid.uuid4()),
+        job_id=job_id,
+        event_type=event_type,
+        content=content,
+        timestamp=now_utc(),
+    )
+    db.add(log)
+    db.commit()
+    return log
+
+
 @app.on_event("startup")
 def startup():
     if check_database():
@@ -151,7 +196,11 @@ def health():
 
 
 @app.post("/jobs", response_model=JobResponse)
-def create_job(request: CreateJobRequest, db: Session = Depends(get_db)):
+def create_job(
+    request: CreateJobRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     task = request.task.strip()
     if task == "":
         raise HTTPException(status_code=400, detail="Task is required")
@@ -166,6 +215,13 @@ def create_job(request: CreateJobRequest, db: Session = Depends(get_db)):
     db.add(job)
     db.commit()
     db.refresh(job)
+
+    change_job_status(job, JOB_STATUS_QUEUED)
+    db.commit()
+    db.refresh(job)
+
+    add_log(db, job.id, "job_queued", task)
+    background_tasks.add_task(execute_job, job.id)
 
     return job
 
@@ -196,6 +252,9 @@ def cancel_job(job_id: str, db: Session = Depends(get_db)):
     if job.status == JOB_STATUS_CANCELLED:
         return job
 
+    if job.status == JOB_STATUS_RUNNING:
+        cancelled_job_ids.add(job_id)
+
     if not can_change_status(job.status, JOB_STATUS_CANCELLED):
         raise HTTPException(status_code=400, detail="Job cannot be cancelled")
 
@@ -203,7 +262,25 @@ def cancel_job(job_id: str, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(job)
 
+    add_log(db, job.id, "job_cancelled", "Job cancelled by user")
+
     return job
+
+
+@app.get("/jobs/{job_id}/logs", response_model=list[LogResponse])
+def get_job_logs(job_id: str, db: Session = Depends(get_db)):
+    job = db.query(Job).filter(Job.id == job_id).first()
+
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    logs = (
+        db.query(ExecutionLog)
+        .filter(ExecutionLog.job_id == job_id)
+        .order_by(ExecutionLog.timestamp.asc())
+        .all()
+    )
+    return logs
 
 
 SYSTEM_PROMPT = """You are a coding agent working inside an isolated workspace.
@@ -299,6 +376,7 @@ def tool_write_file(args, workspace):
     path = workspace_path(workspace, args["path"])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(args["content"])
+    os.chmod(path, 0o666)
     return "File written: " + args["path"]
 
 
@@ -318,9 +396,89 @@ def tool_list_files(args, workspace):
     return "\n".join(entries)
 
 
-def tool_run_command(args, workspace):
-    command = args["command"]
+def make_workspace():
+    os.makedirs(WORKSPACE_ROOT, exist_ok=True)
+    workspace_name = "job-" + str(uuid.uuid4())
+    workspace = os.path.join(WORKSPACE_ROOT, workspace_name)
+    os.makedirs(workspace, exist_ok=True)
+    os.chmod(workspace, 0o777)
+    return workspace
 
+
+def start_sandbox(workspace):
+    container_name = "titan-sandbox-" + str(uuid.uuid4())
+
+    command = [
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        container_name,
+        "--memory",
+        SANDBOX_MEMORY,
+        "--cpus",
+        SANDBOX_CPUS,
+        "--network",
+        SANDBOX_NETWORK,
+        "--pids-limit",
+        "128",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=64m",
+        "-v",
+        WORKSPACE_VOLUME + ":/workspaces",
+        "-w",
+        workspace,
+        SANDBOX_IMAGE,
+        "sleep",
+        "infinity",
+    ]
+
+    result = subprocess.run(command, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise RuntimeError("Could not start sandbox: " + result.stderr)
+
+    return container_name
+
+
+def run_in_sandbox(container_name, command):
+    docker_command = [
+        "docker",
+        "exec",
+        container_name,
+        "sh",
+        "-c",
+        command,
+    ]
+
+    try:
+        result = subprocess.run(
+            docker_command,
+            capture_output=True,
+            text=True,
+            timeout=COMMAND_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        return "Command timed out after " + str(COMMAND_TIMEOUT_SECONDS) + " seconds"
+
+    output = "exit code: " + str(result.returncode) + "\n"
+    output += "stdout:\n" + result.stdout + "\n"
+    output += "stderr:\n" + result.stderr
+    return output
+
+
+def stop_sandbox(container_name):
+    if container_name == "":
+        return
+
+    subprocess.run(
+        ["docker", "rm", "-f", container_name],
+        capture_output=True,
+        text=True,
+    )
+
+
+def run_command_local(command, workspace):
     try:
         result = subprocess.run(
             command,
@@ -339,13 +497,22 @@ def tool_run_command(args, workspace):
     return output
 
 
+def tool_run_command(args, workspace, container_name):
+    command = args["command"]
+
+    if container_name == "":
+        return run_command_local(command, workspace)
+
+    return run_in_sandbox(container_name, command)
+
+
 def limit_output(text):
     if len(text) <= TOOL_OUTPUT_MAX_CHARS:
         return text
     return text[:TOOL_OUTPUT_MAX_CHARS] + "\n... [output truncated]"
 
 
-def execute_tool(name, args, workspace):
+def execute_tool(name, args, workspace, container_name=""):
     try:
         if name == "read_file":
             output = tool_read_file(args, workspace)
@@ -354,7 +521,7 @@ def execute_tool(name, args, workspace):
         elif name == "list_files":
             output = tool_list_files(args, workspace)
         elif name == "run_command":
-            output = tool_run_command(args, workspace)
+            output = tool_run_command(args, workspace, container_name)
         else:
             return "Error: unknown tool " + name
     except Exception as error:
@@ -363,7 +530,7 @@ def execute_tool(name, args, workspace):
     return limit_output(output)
 
 
-def run_agent(task, workspace):
+def run_agent(task, workspace, container_name="", should_cancel=None):
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": task},
@@ -371,6 +538,9 @@ def run_agent(task, workspace):
     start_time = time.time()
 
     for iteration in range(AGENT_MAX_ITERATIONS):
+        if should_cancel is not None and should_cancel():
+            return {"result": "Agent cancelled", "iterations": iteration}
+
         if time.time() - start_time > AGENT_MAX_SECONDS:
             return {"result": "Agent timed out", "iterations": iteration}
 
@@ -394,7 +564,7 @@ def run_agent(task, workspace):
                 args = json.loads(function.get("arguments") or "{}")
             except json.JSONDecodeError:
                 args = {}
-            output = execute_tool(function["name"], args, workspace)
+            output = execute_tool(function["name"], args, workspace, container_name)
             messages.append(
                 {
                     "role": "tool",
@@ -409,6 +579,83 @@ def run_agent(task, workspace):
     }
 
 
+def is_job_cancelled(job_id):
+    return job_id in cancelled_job_ids
+
+
+async def execute_job(job_id):
+    async with job_semaphore:
+        await asyncio.to_thread(run_job, job_id)
+
+
+def run_job(job_id):
+    db = SessionLocal()
+
+    try:
+        job = db.query(Job).filter(Job.id == job_id).first()
+
+        if job is None:
+            return
+
+        if job.status not in (JOB_STATUS_PENDING, JOB_STATUS_QUEUED):
+            return
+
+        if job.status == JOB_STATUS_PENDING:
+            change_job_status(job, JOB_STATUS_QUEUED)
+
+        change_job_status(job, JOB_STATUS_RUNNING)
+        db.commit()
+        db.refresh(job)
+
+        add_log(db, job_id, "job_started", job.task)
+
+        workspace = make_workspace()
+        container_name = ""
+
+        try:
+            container_name = start_sandbox(workspace)
+            outcome = run_agent(
+                job.task,
+                workspace,
+                container_name,
+                should_cancel=lambda: is_job_cancelled(job_id),
+            )
+        except Exception as error:
+            db.refresh(job)
+
+            if job.status != JOB_STATUS_CANCELLED:
+                change_job_status(job, JOB_STATUS_FAILED)
+                job.error = str(error)
+                db.commit()
+
+            add_log(db, job_id, "job_failed", str(error))
+            return
+        finally:
+            stop_sandbox(container_name)
+
+        db.refresh(job)
+
+        if job.status == JOB_STATUS_CANCELLED:
+            cancelled_job_ids.discard(job_id)
+            add_log(db, job_id, "job_cancelled", "Job cancelled during execution")
+            return
+
+        if outcome["result"] == "Agent timed out":
+            change_job_status(job, JOB_STATUS_TIMED_OUT)
+            job.error = outcome["result"]
+            db.commit()
+            add_log(db, job_id, "job_timed_out", outcome["result"])
+            return
+
+        change_job_status(job, JOB_STATUS_COMPLETED)
+        job.result = outcome["result"]
+        db.commit()
+
+        add_log(db, job_id, "job_finished", outcome["result"])
+    finally:
+        db.close()
+
+
 class AgentRunRequest(BaseModel):
     task: str
 
@@ -419,12 +666,18 @@ def run_agent_endpoint(request: AgentRunRequest):
     if task == "":
         raise HTTPException(status_code=400, detail="Task is required")
 
-    workspace = tempfile.mkdtemp(prefix="titan-")
+    workspace = make_workspace()
+    container_name = ""
 
     try:
-        outcome = run_agent(task, workspace)
+        container_name = start_sandbox(workspace)
+        outcome = run_agent(task, workspace, container_name)
     except httpx.HTTPError as error:
         raise HTTPException(status_code=502, detail="LLM request failed: " + str(error))
+    except RuntimeError as error:
+        raise HTTPException(status_code=500, detail=str(error))
+    finally:
+        stop_sandbox(container_name)
 
     outcome["workspace"] = workspace
     return outcome

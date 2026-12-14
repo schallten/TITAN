@@ -63,11 +63,14 @@ def test_run_agent_timeout(tmp_path, monkeypatch):
     assert outcome["iterations"] == 0
 
 
-def test_agent_run_endpoint(client, monkeypatch):
+def test_agent_run_endpoint(client, monkeypatch, tmp_path):
     def fake_call_llm(messages):
         return {"content": "All done", "tool_calls": None}
 
     monkeypatch.setattr(main, "call_llm", fake_call_llm)
+    monkeypatch.setattr(main, "WORKSPACE_ROOT", str(tmp_path))
+    monkeypatch.setattr(main, "start_sandbox", lambda workspace: "test-container")
+    monkeypatch.setattr(main, "stop_sandbox", lambda container_name: None)
 
     response = client.post("/agent/run", json={"task": "say hi"})
 

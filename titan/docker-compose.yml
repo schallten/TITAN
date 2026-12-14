@@ -6,9 +6,14 @@ services:
     env_file:
       - path: .env
         required: false
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - titan_workspaces:/workspaces
     depends_on:
       db:
         condition: service_healthy
+      sandbox:
+        condition: service_completed_successfully
 
   db:
     image: postgres:16
@@ -26,5 +31,12 @@ services:
       timeout: 5s
       retries: 5
 
+  sandbox:
+    build: ./sandbox
+    image: titan-sandbox:latest
+    command: ["echo", "sandbox image ready"]
+
 volumes:
   postgres_data:
+  titan_workspaces:
+    name: titan_workspaces

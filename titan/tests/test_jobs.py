@@ -4,7 +4,7 @@ def test_create_job(client):
     assert response.status_code == 200
     data = response.json()
     assert data["task"] == "write a hello world script"
-    assert data["status"] == "pending"
+    assert data["status"] == "queued"
     assert data["id"] != ""
     assert data["result"] is None
     assert data["error"] is None
@@ -76,3 +76,22 @@ def test_cancel_job_twice(client):
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "cancelled"
+
+
+def test_get_job_logs(client):
+    create_response = client.post("/jobs", json={"task": "log my job"})
+    job_id = create_response.json()["id"]
+
+    response = client.get(f"/jobs/{job_id}/logs")
+
+    assert response.status_code == 200
+    logs = response.json()
+    assert len(logs) >= 1
+    assert logs[0]["event_type"] == "job_queued"
+
+
+def test_get_job_logs_not_found(client):
+    response = client.get("/jobs/does-not-exist/logs")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Job not found"
